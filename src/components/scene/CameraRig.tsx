@@ -11,7 +11,7 @@ import { useScene } from '../../contexts/SceneContext';
  * - Scroll wheel subtly adjusts FOV zoom without moving the camera position.
  */
 export function CameraRig() {
-    const { activeFocus } = useScene();
+    const { activeFocus, isInVR } = useScene();
     const { camera, gl } = useThree();
 
     const homePos = useRef(new THREE.Vector3(...CAMERA_DEFAULTS.position));
@@ -39,6 +39,7 @@ export function CameraRig() {
     const euler = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
 
     useEffect(() => {
+        if (isInVR) return;
         const dom = gl.domElement;
 
         const onPointerDown = (e: PointerEvent) => {
@@ -89,9 +90,11 @@ export function CameraRig() {
             window.removeEventListener('pointercancel', onPointerUp);
             dom.removeEventListener('wheel', onWheel);
         };
-    }, [gl.domElement, activeFocus]);
+    }, [gl.domElement, activeFocus, isInVR]);
 
     useFrame((_, delta) => {
+        // Yield camera completely to WebXR stereo head-tracking while in VR
+        if (isInVR) return;
         const dt = Math.min(delta, 0.05);
 
         // Keep camera position anchored on the sofa

@@ -4,13 +4,14 @@ import * as THREE from 'three';
 import { GIFT_DEFINITIONS } from '../../constants/scene.constants';
 import { useScene } from '../../contexts/SceneContext';
 import { useInspectRotation } from '../../hooks/useInspectRotation';
+import { useVRGrab } from '../../hooks/useVRGrab';
 import { createFivePointStarGeometry, createRoundedBox } from '../../utils/proceduralGeometries';
 import { createCabinWoodMaterial, createGoldFoilMaterial } from '../../utils/tslShaders';
 
 const BOX_DEF = GIFT_DEFINITIONS.find((g) => g.id === 'musicbox')!;
 
 export function MusicBox() {
-    const { gifts, activeFocus, inspectTableGift, musicBoxPlaying, toggleMusicBox } = useScene();
+    const { gifts, activeFocus, inspectTableGift, musicBoxPlaying, toggleMusicBox, isInVR } = useScene();
     const { camera } = useThree();
     const status = gifts.musicbox;
     const isVisible = status === 'inspecting' || status === 'onTable';
@@ -22,8 +23,13 @@ export function MusicBox() {
     const lidRef = useRef<THREE.Group>(null);
 
     const { step: stepRotation, wasDragged } = useInspectRotation({
-        enabled: isInspecting,
+        enabled: isInspecting && !isInVR,
         maxPitch: Math.PI * 0.35
+    });
+    const vrGrab = useVRGrab({
+        enabled: isInVR && isVisible,
+        holdDistance: 0.16,
+        holdOffsetY: -0.07
     });
     const inspectQuat = useMemo(() => new THREE.Quaternion(), []);
     const inspectEuler = useMemo(() => new THREE.Euler(0, 0, 0, 'YXZ'), []);
@@ -55,24 +61,30 @@ export function MusicBox() {
         const dt = Math.min(delta, 0.05);
         if (!rootRef.current || !isVisible) return;
 
-        const rot = stepRotation(dt);
-        if (isInspecting) {
-            camera.getWorldDirection(tempDir);
-            tempPos.copy(camera.position).addScaledVector(tempDir, 0.86);
-            tempPos.y -= 0.17;
-            rootRef.current.position.lerp(tempPos, dt * 7);
-            const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 1.0, dt * 7);
+        const grabbedInVR = vrGrab.updateGrab(rootRef.current, dt);
+        if (grabbedInVR) {
+            const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 0.92, dt * 8);
             rootRef.current.scale.setScalar(s);
-
-            inspectEuler.set(rot.x, rot.y, 0, 'YXZ');
-            inspectQuat.setFromEuler(inspectEuler);
-            rootRef.current.quaternion.slerp(inspectQuat, dt * 9);
         } else {
-            tempPos.set(BOX_DEF.tablePosition[0], BOX_DEF.tablePosition[1] + 0.01, BOX_DEF.tablePosition[2]);
-            rootRef.current.position.lerp(tempPos, dt * 6);
-            const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 0.72, dt * 6);
-            rootRef.current.scale.setScalar(s);
-            rootRef.current.quaternion.slerp(uprightQuat, dt * 6);
+            const rot = stepRotation(dt);
+            if (isInspecting && !isInVR) {
+                camera.getWorldDirection(tempDir);
+                tempPos.copy(camera.position).addScaledVector(tempDir, 0.86);
+                tempPos.y -= 0.17;
+                rootRef.current.position.lerp(tempPos, dt * 7);
+                const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 1.0, dt * 7);
+                rootRef.current.scale.setScalar(s);
+
+                inspectEuler.set(rot.x, rot.y, 0, 'YXZ');
+                inspectQuat.setFromEuler(inspectEuler);
+                rootRef.current.quaternion.slerp(inspectQuat, dt * 9);
+            } else {
+                tempPos.set(BOX_DEF.tablePosition[0], BOX_DEF.tablePosition[1] + 0.01, BOX_DEF.tablePosition[2]);
+                rootRef.current.position.lerp(tempPos, dt * 6);
+                const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 0.72, dt * 6);
+                rootRef.current.scale.setScalar(s);
+                rootRef.current.quaternion.slerp(uprightQuat, dt * 6);
+            }
         }
 
         if (lidRef.current) {
@@ -97,8 +109,23 @@ export function MusicBox() {
             ref={rootRef}
             position={[BOX_DEF.treePosition[0], BOX_DEF.treePosition[1] + 0.3, BOX_DEF.treePosition[2]]}
             scale={0.1}
+            onPointerDown={(e) => {
+                if (isInVR) {
+                    vrGrab.onPointerDown(e, rootRef.current);
+                }
+            }}
+            onPointerUp={(e) => {
+                if (isInVR) {
+                    const quickTap = vrGrab.wasQuickTap();
+                    vrGrab.onPointerUp(e);
+                    if (quickTap) {
+                        toggleMusicBox();
+                    }
+                }
+            }}
             onClick={(e) => {
                 e.stopPropagation();
+                if (isInVR) return;
                 if (status === 'onTable' && !activeFocus) {
                     inspectTableGift('musicbox');
                     return;

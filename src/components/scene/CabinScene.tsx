@@ -1,13 +1,15 @@
 import { Suspense, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { XR, useXR } from '@react-three/xr';
 import * as THREE from 'three';
-import { RenderPipeline, WebGPURenderer } from 'three/webgpu';
+import { PMREMGenerator, RenderPipeline, WebGPURenderer } from 'three/webgpu';
 import { pass } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CAMERA_DEFAULTS, QUALITY_CONFIGS } from '../../constants/scene.constants';
 import { useScene } from '../../contexts/SceneContext';
 import { computeTimeLighting } from '../../utils/timeLighting';
+import { xrStore } from '../../utils/xrStore';
 import { CabinRoom } from './CabinRoom';
 import { CameraRig } from './CameraRig';
 import { ChristmasTree } from './ChristmasTree';
@@ -17,14 +19,16 @@ import { GiftBoxes } from './GiftBoxes';
 import { GreetingCard } from './GreetingCard';
 import { MusicBox } from './MusicBox';
 import { SnowGlobe } from './SnowGlobe';
+import { VRControlPanel } from './VRControlPanel';
+import { VRRig } from './VRRig';
 
 function SceneEnvironmentIBL() {
     const { gl, scene } = useThree();
 
     useEffect(() => {
-        let envRT: THREE.WebGLRenderTarget | null = null;
+        let envRT: THREE.RenderTarget | null = null;
         try {
-            const pmrem = new THREE.PMREMGenerator(gl as unknown as THREE.WebGLRenderer);
+            const pmrem = new PMREMGenerator(gl as unknown as WebGPURenderer);
             const roomEnv = new RoomEnvironment();
             envRT = pmrem.fromScene(roomEnv, 0.04);
             scene.environment = envRT.texture;
@@ -116,6 +120,7 @@ function SceneLighting() {
 
 function TslPostProcessing({ enableBloom }: { enableBloom: boolean }) {
     const { gl, scene, camera } = useThree();
+    const isPresenting = useXR((s) => Boolean(s.session));
     const pipelineRef = useRef<{
         pp: RenderPipeline;
         bloomStrength: { value: number };
@@ -148,10 +153,12 @@ function TslPostProcessing({ enableBloom }: { enableBloom: boolean }) {
     }, [enableBloom]);
 
     useFrame(() => {
-        if (pipelineRef.current) {
-            pipelineRef.current.pp.render();
-        } else {
+        // In immersive VR (check gl.xr.isPresenting synchronously so even frame 0 never runs fullscreen bloom!),
+        // render stereoscopic left/right eyes directly to the XR framebuffer!
+        if (gl.xr?.isPresenting || isPresenting || !pipelineRef.current) {
             gl.render(scene, camera);
+        } else {
+            pipelineRef.current.pp.render();
         }
     }, 1);
 
@@ -239,7 +246,7 @@ export function CabinScene() {
             camera={{
                 position: CAMERA_DEFAULTS.position,
                 fov: CAMERA_DEFAULTS.fov,
-                near: 0.08,
+                near: 0.06,
                 far: 80
             }}
             gl={async (defaultProps) => {
@@ -247,31 +254,58 @@ export function CabinScene() {
                 const renderer = new WebGPURenderer({
                     canvas,
                     antialias: true,
-                    powerPreference: 'high-performance'
+                    powerPreference: 'high-performance',
+                    // Use WebGL2-TSL backend so 100% TSL shaders work AND WebXR (Meta Quest 3 / Pico / IWER)
+                    // can launch synchronously on user click without remounting Canvas!
+                    forceWebGL: true
                 });
                 await renderer.init();
                 renderer.shadowMap.enabled = true;
                 renderer.toneMapping = THREE.ACESFilmicToneMapping;
                 renderer.toneMappingExposure = 1.06;
+
+                // Critical bridge for Three.js r188 WebGPURenderer + React Three Fiber WebXR:
+                // R3F registers its XR frame loop via `gl.xr.setAnimationLoop(handleXRFrame)` on `sessionstart`,
+                // whereas WebGPURenderer's XRManager invokes `xr._currentAnimationLoop(time, frame)` and lacks
+                // a `setAnimationLoop` method — without this bridge, XR renders 0 frames (pure black screen)!
+                const xrMgr = renderer.xr as unknown as {
+                    enabled: boolean;
+                    setAnimationLoop?: (cb: ((time: number, frame?: XRFrame) => void) | null) => void;
+                    _currentAnimationLoop?: ((time: number, frame?: XRFrame) => void) | null;
+                };
+                xrMgr.enabled = true;
+                if (typeof xrMgr.setAnimationLoop !== 'function') {
+                    xrMgr.setAnimationLoop = (cb) => {
+                        xrMgr._currentAnimationLoop = cb;
+                        if (cb === null) {
+                            renderer.setAnimationLoop(null);
+                        }
+                    };
+                }
+
                 return renderer as unknown as THREE.WebGLRenderer;
             }}
         >
-            <color attach="background" args={['#080d18']} />
-            <SceneEnvironmentIBL />
-            <SceneLighting />
-            <CameraRig />
-            <Suspense fallback={null}>
-                <CabinRoom />
-                <Fireplace />
-                <FloorLamp />
-                <ChristmasTree />
-                <GiftBoxes />
-                <GreetingCard />
-                <SnowGlobe />
-                <MusicBox />
-                <SceneTelemetry />
-                <TslPostProcessing enableBloom={qConfig.enableBloom} />
-            </Suspense>
+            <XR store={xrStore}>
+                <color attach="background" args={['#080d18']} />
+                <SceneEnvironmentIBL />
+                <SceneLighting />
+                <CameraRig />
+                <VRRig />
+                <Suspense fallback={null}>
+                    <CabinRoom />
+                    <Fireplace />
+                    <FloorLamp />
+                    <ChristmasTree />
+                    <GiftBoxes />
+                    <GreetingCard />
+                    <SnowGlobe />
+                    <MusicBox />
+                    <VRControlPanel />
+                    <SceneTelemetry />
+                    <TslPostProcessing enableBloom={qConfig.enableBloom} />
+                </Suspense>
+            </XR>
         </Canvas>
     );
 }

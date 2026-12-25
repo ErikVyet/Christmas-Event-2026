@@ -70,4 +70,15 @@ export interface SceneContextValue {
     shakeSignal: number;
     triggerShake: (strength?: number) => void;
     shakeStrength: number;
+    isInVR: boolean;
+    setInVR: (active: boolean) => void;
+    vrMenuOpen: boolean;
+    setVRMenuOpen: (open: boolean) => void;
+    toggleVRMenu: () => void;
+    vrResetSignal: number;
+    resetVRToSofa: () => void;
+    requestEnterVR: () => void;
+    exitVR: () => Promise<void>;
+    vrError: string | null;
+    clearVRError: () => void;
 }

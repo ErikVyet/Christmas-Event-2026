@@ -1,12 +1,15 @@
-import { Box, Button, Chip, Stack } from '@mui/material';
+import { Alert, Box, Button, Chip, Stack } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import MusicNoteIcon from '@mui/icons-material/MusicNote';
 import SensorsIcon from '@mui/icons-material/Sensors';
 import VibrationIcon from '@mui/icons-material/Vibration';
+import ViewInArIcon from '@mui/icons-material/ViewInAr';
 import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useState } from 'react';
 import { useScene } from '../../contexts/SceneContext';
 import { useShakeDetection } from '../../hooks/useShakeDetection';
+import { checkNativeVRSupport } from '../../utils/xrStore';
 
 export function InteractionOverlay() {
     const {
@@ -16,8 +19,18 @@ export function InteractionOverlay() {
         musicBoxPlaying,
         toggleMusicBox,
         finishInspection,
-        triggerShake
+        triggerShake,
+        isInVR,
+        requestEnterVR,
+        vrError,
+        clearVRError
     } = useScene();
+
+    const [hasNativeVR, setHasNativeVR] = useState(false);
+
+    useEffect(() => {
+        void checkNativeVRSupport().then(setHasNativeVR);
+    }, []);
 
     const { needsMotionPermission, requestMotionPermission } = useShakeDetection({
         enabled: activeFocus === 'snowglobe',
@@ -46,6 +59,74 @@ export function InteractionOverlay() {
 
     return (
         <>
+            {/* Enter VR Floating Action Button (bottom-left when in 2D mode and not inspecting) */}
+            <AnimatePresence>
+                {!activeFocus && !isInVR && (
+                    <Box
+                        component={motion.div}
+                        key="enter-vr-btn"
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 14 }}
+                        transition={{ duration: 0.3 }}
+                        sx={{
+                            position: 'fixed',
+                            bottom: { xs: 18, sm: 24 },
+                            left: { xs: 14, sm: 24 },
+                            zIndex: 1100,
+                            maxWidth: { xs: 'calc(100vw - 28px)', sm: 420 }
+                        }}
+                    >
+                        <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+                            {vrError && (
+                                <Alert
+                                    severity="warning"
+                                    onClose={clearVRError}
+                                    sx={{
+                                        bgcolor: 'rgba(15, 23, 42, 0.92)',
+                                        color: '#fef3c7',
+                                        border: '1px solid rgba(251, 191, 36, 0.45)',
+                                        borderRadius: 2,
+                                        py: 0.25,
+                                        fontSize: 12
+                                    }}
+                                >
+                                    {vrError}
+                                </Alert>
+                            )}
+                            <Button
+                                component={motion.button}
+                                whileHover={{ scale: 1.04 }}
+                                whileTap={{ scale: 0.95 }}
+                                variant="contained"
+                                size="small"
+                                startIcon={<ViewInArIcon />}
+                                onClick={requestEnterVR}
+                                sx={{
+                                    backdropFilter: 'blur(12px)',
+                                    bgcolor: 'rgba(15, 23, 42, 0.82)',
+                                    border: '1px solid rgba(253, 230, 138, 0.38)',
+                                    color: '#fde68a',
+                                    fontWeight: 700,
+                                    letterSpacing: 0.3,
+                                    textTransform: 'none',
+                                    borderRadius: 99,
+                                    px: 2.2,
+                                    py: 0.9,
+                                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+                                    '&:hover': {
+                                        bgcolor: 'rgba(30, 41, 59, 0.92)',
+                                        borderColor: '#fbbf24'
+                                    }
+                                }}
+                            >
+                                {hasNativeVR ? 'Enter VR' : 'Enter VR (Emulator)'}
+                            </Button>
+                        </Stack>
+                    </Box>
+                )}
+            </AnimatePresence>
+
             {/* Top-left subtle contextual prompt */}
             <Box
                 component={motion.div}

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GIFT_DEFINITIONS, MAX_SNOWFLAKE_COUNT, QUALITY_CONFIGS } from '../../constants/scene.constants';
 import { useScene } from '../../contexts/SceneContext';
 import { useInspectRotation } from '../../hooks/useInspectRotation';
+import { useVRGrab } from '../../hooks/useVRGrab';
 import { createSnowGlobePedestalGeometry } from '../../utils/proceduralGeometries';
 import { createSnowflakeTexture } from '../../utils/snowflakeTexture';
 import { createCrystalGlobeMaterial, createGoldFoilMaterial } from '../../utils/tslShaders';
@@ -13,7 +14,17 @@ const GLOBE_DEF = GIFT_DEFINITIONS.find((g) => g.id === 'snowglobe')!;
 const GLOBE_RADIUS = 0.2;
 
 export function SnowGlobe() {
-    const { gifts, activeFocus, inspectTableGift, snowflakeCount, quality, shakeSignal, shakeStrength } = useScene();
+    const {
+        gifts,
+        activeFocus,
+        inspectTableGift,
+        snowflakeCount,
+        quality,
+        shakeSignal,
+        shakeStrength,
+        triggerShake,
+        isInVR
+    } = useScene();
     const { camera } = useThree();
     const cabinGltf = useGLTF('/models/cabin.glb');
 
@@ -31,9 +42,15 @@ export function SnowGlobe() {
     const lastShakeSignal = useRef(shakeSignal);
 
     const { step: stepRotation } = useInspectRotation({
-        enabled: isInspecting,
+        enabled: isInspecting && !isInVR,
         maxPitch: Math.PI * 0.22,
         horizontalPrimary: true
+    });
+    const vrGrab = useVRGrab({
+        enabled: isInVR && isVisible,
+        holdDistance: 0.14,
+        holdOffsetY: -0.18,
+        onShake: triggerShake
     });
     const inspectQuat = useMemo(() => new THREE.Quaternion(), []);
     const inspectEuler = useMemo(() => new THREE.Euler(0, 0, 0, 'YXZ'), []);
@@ -126,25 +143,31 @@ export function SnowGlobe() {
             }
         }
 
-        // Smooth position & drag-to-rotate orientation
-        const rot = stepRotation(dt);
-        if (isInspecting) {
-            camera.getWorldDirection(tempDir);
-            tempPos.copy(camera.position).addScaledVector(tempDir, 0.9);
-            tempPos.y -= 0.24;
-            rootRef.current.position.lerp(tempPos, dt * 7);
-            const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 1.0, dt * 7);
+        // Smooth position & orientation: VR physical hand grab takes priority when held in VR
+        const grabbedInVR = vrGrab.updateGrab(rootRef.current, dt);
+        if (grabbedInVR) {
+            const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 0.92, dt * 8);
             rootRef.current.scale.setScalar(s);
-
-            inspectEuler.set(rot.x, rot.y, 0, 'YXZ');
-            inspectQuat.setFromEuler(inspectEuler);
-            rootRef.current.quaternion.slerp(inspectQuat, dt * 9);
         } else {
-            tempPos.set(GLOBE_DEF.tablePosition[0], GLOBE_DEF.tablePosition[1] + 0.01, GLOBE_DEF.tablePosition[2]);
-            rootRef.current.position.lerp(tempPos, dt * 6);
-            const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 0.72, dt * 6);
-            rootRef.current.scale.setScalar(s);
-            rootRef.current.quaternion.slerp(uprightQuat, dt * 6);
+            const rot = stepRotation(dt);
+            if (isInspecting && !isInVR) {
+                camera.getWorldDirection(tempDir);
+                tempPos.copy(camera.position).addScaledVector(tempDir, 0.9);
+                tempPos.y -= 0.24;
+                rootRef.current.position.lerp(tempPos, dt * 7);
+                const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 1.0, dt * 7);
+                rootRef.current.scale.setScalar(s);
+
+                inspectEuler.set(rot.x, rot.y, 0, 'YXZ');
+                inspectQuat.setFromEuler(inspectEuler);
+                rootRef.current.quaternion.slerp(inspectQuat, dt * 9);
+            } else {
+                tempPos.set(GLOBE_DEF.tablePosition[0], GLOBE_DEF.tablePosition[1] + 0.01, GLOBE_DEF.tablePosition[2]);
+                rootRef.current.position.lerp(tempPos, dt * 6);
+                const s = THREE.MathUtils.lerp(rootRef.current.scale.x, 0.72, dt * 6);
+                rootRef.current.scale.setScalar(s);
+                rootRef.current.quaternion.slerp(uprightQuat, dt * 6);
+            }
         }
 
         // Physical jiggle animation when shaken
@@ -239,9 +262,19 @@ export function SnowGlobe() {
             ref={rootRef}
             position={[GLOBE_DEF.treePosition[0], GLOBE_DEF.treePosition[1] + 0.3, GLOBE_DEF.treePosition[2]]}
             scale={0.1}
+            onPointerDown={(e) => {
+                if (isInVR) {
+                    vrGrab.onPointerDown(e, rootRef.current);
+                }
+            }}
+            onPointerUp={(e) => {
+                if (isInVR) {
+                    vrGrab.onPointerUp(e);
+                }
+            }}
             onClick={(e) => {
                 e.stopPropagation();
-                if (status === 'onTable' && !activeFocus) {
+                if (!isInVR && status === 'onTable' && !activeFocus) {
                     inspectTableGift('snowglobe');
                 }
             }}

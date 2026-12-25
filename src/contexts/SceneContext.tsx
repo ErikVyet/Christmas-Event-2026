@@ -15,6 +15,7 @@ import type {
     SceneStats
 } from '../interfaces/scene.interface';
 import { audioEngine } from '../utils/audioEngine';
+import { xrStore } from '../utils/xrStore';
 
 const SceneContext = createContext<SceneContextValue | null>(null);
 
@@ -38,6 +39,10 @@ export function SceneProvider({ children }: { children: ReactNode }) {
     const [isSceneReady, setSceneReady] = useState<boolean>(false);
     const [shakeSignal, setShakeSignal] = useState<number>(0);
     const [shakeStrength, setShakeStrength] = useState<number>(1);
+    const [isInVR, setInVR] = useState<boolean>(false);
+    const [vrError, setVRError] = useState<string | null>(null);
+    const [vrMenuOpen, setVRMenuOpen] = useState<boolean>(false);
+    const [vrResetSignal, setVRResetSignal] = useState<number>(0);
     const [stats, setStats] = useState<SceneStats>({
         fps: 60,
         triangles: 0,
@@ -72,9 +77,63 @@ export function SceneProvider({ children }: { children: ReactNode }) {
     }, []);
 
     useEffect(() => {
+        const unsubEnd = xrStore.onSessionEnd(() => {
+            setInVR(false);
+            setVRMenuOpen(false);
+        });
         return () => {
+            unsubEnd();
             audioEngine.setMusicBoxPlaying(false);
         };
+    }, []);
+
+    const toggleVRMenu = useCallback(() => {
+        setVRMenuOpen((prev) => !prev);
+    }, []);
+
+    const resetVRToSofa = useCallback(() => {
+        setVRResetSignal((n) => n + 1);
+    }, []);
+
+    const clearVRError = useCallback(() => {
+        setVRError(null);
+    }, []);
+
+    // MUST invoke xrStore.enterVR() synchronously inside the user's click event so Meta Quest Browser
+    // accepts navigator.xr.requestSession('immersive-vr') with valid user activation!
+    const requestEnterVR = useCallback(() => {
+        setVRError(null);
+        setActiveFocus(null);
+
+        if (typeof window !== 'undefined' && !window.isSecureContext) {
+            setVRError('WebXR requires HTTPS (or localhost via adb reverse) on Meta Quest.');
+            return;
+        }
+
+        void xrStore
+            .enterVR()
+            .then((session) => {
+                if (!session) {
+                    setVRError('VR session could not start. Make sure you are on HTTPS or a WebXR-enabled browser.');
+                }
+            })
+            .catch((err: unknown) => {
+                const msg = err instanceof Error ? err.message : 'Unable to start WebXR session.';
+                setVRError(msg);
+            });
+    }, []);
+
+    const exitVR = useCallback(async () => {
+        const session = xrStore.getState().session;
+        if (session) {
+            try {
+                await session.end();
+            } catch {
+                // Ignore if already ended
+            }
+        }
+        setInVR(false);
+        setVRMenuOpen(false);
     }, []);
 
     const openGift = useCallback((id: GiftId) => {
@@ -85,6 +144,15 @@ export function SceneProvider({ children }: { children: ReactNode }) {
         audioEngine.playGiftChime();
 
         window.setTimeout(() => {
+            // In VR, opened gifts float straight onto the elliptical table ready to be physically grabbed!
+            if (xrStore.getState().session) {
+                setGifts((prev) => ({ ...prev, [id]: 'onTable' }));
+                if (id === 'musicbox') {
+                    setMusicBoxPlaying(true);
+                    audioEngine.setMusicBoxPlaying(true);
+                }
+                return;
+            }
             setGifts((prev) => ({ ...prev, [id]: 'inspecting' }));
             setActiveFocus(id);
             if (id === 'card') {
@@ -157,7 +225,18 @@ export function SceneProvider({ children }: { children: ReactNode }) {
             setSceneReady,
             shakeSignal,
             triggerShake,
-            shakeStrength
+            shakeStrength,
+            isInVR,
+            setInVR,
+            vrMenuOpen,
+            setVRMenuOpen,
+            toggleVRMenu,
+            vrResetSignal,
+            resetVRToSofa,
+            requestEnterVR,
+            exitVR,
+            vrError,
+            clearVRError
         }),
         [
             timeOfDay,
@@ -183,7 +262,16 @@ export function SceneProvider({ children }: { children: ReactNode }) {
             isSceneReady,
             shakeSignal,
             triggerShake,
-            shakeStrength
+            shakeStrength,
+            isInVR,
+            vrMenuOpen,
+            toggleVRMenu,
+            vrResetSignal,
+            resetVRToSofa,
+            requestEnterVR,
+            exitVR,
+            vrError,
+            clearVRError
         ]
     );
 

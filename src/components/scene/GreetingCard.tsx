@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GIFT_DEFINITIONS } from '../../constants/scene.constants';
 import { useScene } from '../../contexts/SceneContext';
 import { useInspectRotation } from '../../hooks/useInspectRotation';
+import { useVRGrab } from '../../hooks/useVRGrab';
 import { audioEngine } from '../../utils/audioEngine';
 import { createNotePaperTexture } from '../../utils/notePaperTexture';
 import { createGoldFoilMaterial, createNotePaperMaterial } from '../../utils/tslShaders';
@@ -11,7 +12,7 @@ import { createGoldFoilMaterial, createNotePaperMaterial } from '../../utils/tsl
 const CARD_DEF = GIFT_DEFINITIONS.find((g) => g.id === 'card')!;
 
 export function GreetingCard() {
-    const { gifts, activeFocus, cardOpened, setCardOpened, greetingText, inspectTableGift } = useScene();
+    const { gifts, activeFocus, cardOpened, setCardOpened, greetingText, inspectTableGift, isInVR } = useScene();
     const { camera, pointer } = useThree();
     const status = gifts.card;
     const isVisible = status === 'inspecting' || status === 'onTable';
@@ -33,8 +34,17 @@ export function GreetingCard() {
     const paperAnim = useRef(0);
 
     const { step: stepRotation, wasDragged } = useInspectRotation({
-        enabled: isInspecting,
+        enabled: isInspecting && !isInVR,
         maxPitch: Math.PI * 0.35
+    });
+    const vrPaperGrab = useVRGrab({
+        enabled: isInVR && isVisible,
+        holdDistance: 0.24,
+        holdOffsetY: 0.02,
+        onGrabStart: () => {
+            hasBeenOpenedOnce.current = true;
+            audioEngine.playPaperRustle();
+        }
     });
 
     const treeIconTex = useLoader(THREE.TextureLoader, '/images/christmas-tree.png');
@@ -100,16 +110,25 @@ export function GreetingCard() {
             }
         }
 
-        // Card cover hinge animation
-        const targetOpen = cardIsHeld && cardOpened ? 1 : 0;
+        // Card cover hinge animation (in VR, tapping the card opens/closes it right on the table!)
+        const targetOpen = (cardIsHeld && cardOpened) || (isInVR && cardOpened) ? 1 : 0;
         openAnim.current = THREE.MathUtils.lerp(openAnim.current, targetOpen, dt * 5.5);
         if (coverHingeRef.current) {
             coverHingeRef.current.rotation.y = -openAnim.current * 2.55;
         }
 
-        // 2. Note Paper positioning & TSL physics (still when on table, gently alive & rotatable when held!)
+        // 2. Note Paper positioning & TSL physics (supports physical VR hand grab!)
         if (paperGroupRef.current) {
-            if (paperIsHeld) {
+            const grabbedPaperInVR = vrPaperGrab.updateGrab(paperGroupRef.current, dt);
+            if (grabbedPaperInVR) {
+                paperGroupRef.current.visible = true;
+                paperAnim.current = THREE.MathUtils.lerp(paperAnim.current, 1, dt * 6);
+                paperUniforms.unfurl.value = 1.0;
+                paperUniforms.flutterAmp.value = THREE.MathUtils.lerp(paperUniforms.flutterAmp.value, 1.0, dt * 6);
+                paperUniforms.tilt.value.set(0, 0);
+                const ps = THREE.MathUtils.lerp(paperGroupRef.current.scale.x, 0.92, dt * 8);
+                paperGroupRef.current.scale.setScalar(ps);
+            } else if (paperIsHeld && !isInVR) {
                 paperGroupRef.current.visible = true;
                 paperAnim.current = THREE.MathUtils.lerp(paperAnim.current, 1, dt * 5.2);
 
@@ -164,6 +183,11 @@ export function GreetingCard() {
 
     const handleCardClick = (e: { stopPropagation: () => void }) => {
         e.stopPropagation();
+        if (isInVR) {
+            setCardOpened(!cardOpened);
+            audioEngine.playPaperRustle();
+            return;
+        }
         if (status === 'onTable' && !activeFocus) {
             inspectTableGift('card');
             audioEngine.playPaperRustle();
@@ -248,11 +272,24 @@ export function GreetingCard() {
                 </group>
             </group>
 
-            {/* Independent Christmas Note Paper Group (can be picked up on its own!) */}
+            {/* Independent Christmas Note Paper Group (can be picked up on its own in 2D & physically grabbed in VR!) */}
             <group
                 ref={paperGroupRef}
                 visible={false}
-                onClick={handlePaperClick}
+                onPointerDown={(e) => {
+                    if (isInVR) {
+                        vrPaperGrab.onPointerDown(e, paperGroupRef.current);
+                    }
+                }}
+                onPointerUp={(e) => {
+                    if (isInVR) {
+                        vrPaperGrab.onPointerUp(e);
+                    }
+                }}
+                onClick={(e) => {
+                    if (isInVR) return;
+                    handlePaperClick(e);
+                }}
                 onPointerOver={(e) => {
                     e.stopPropagation();
                     if (status === 'onTable' && !activeFocus) {
